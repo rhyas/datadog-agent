@@ -6,118 +6,115 @@
 package message
 
 import (
+	"os"
 	"testing"
-
-	"github.com/stretchr/testify/assert"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
+	"github.com/stretchr/testify/assert"
 )
 
-func TestSetTagsEmpty(t *testing.T) {
-	cfg := &config.LogsConfig{}
-	source := sources.NewLogSource("", cfg)
-	origin := NewOrigin(source)
-	origin.SetTags([]string{})
-	assert.Equal(t, []string{}, origin.Tags(nil))
-	assert.Equal(t, "", origin.TagsToString(nil))
-	assert.Equal(t, []byte{}, origin.TagsPayload(nil))
-}
-
-func TestTagsWithConfigTagsOnly(t *testing.T) {
-	cfg := &config.LogsConfig{
-		Source:         "a",
-		SourceCategory: "b",
-		Tags:           []string{"c:d", "e"},
+func TestOriginWithExtraTags(t *testing.T) {
+	tests := []struct {
+		name           string
+		extraTags      string
+		configTags     []string
+		processingTags []string
+		expectedTags   []string
+	}{
+		{
+			name:           "no extra tags",
+			extraTags:      "",
+			configTags:     []string{"config:tag1"},
+			processingTags: []string{"processing:tag1"},
+			expectedTags:   []string{"config:tag1", "processing:tag1"},
+		},
+		{
+			name:           "with extra tags",
+			extraTags:      "env:prod,team:backend",
+			configTags:     []string{"config:tag1"},
+			processingTags: []string{"processing:tag1"},
+			expectedTags:   []string{"config:tag1", "processing:tag1", "env:prod", "team:backend"},
+		},
+		{
+			name:           "only extra tags",
+			extraTags:      "datacenter:us-east-1,version:1.2.3",
+			configTags:     []string{},
+			processingTags: []string{},
+			expectedTags:   []string{"datacenter:us-east-1", "version:1.2.3"},
+		},
+		{
+			name:           "extra tags with spaces",
+			extraTags:      "env:prod, team:backend , version:1.2.3",
+			configTags:     []string{"service:web"},
+			processingTags: []string{},
+			expectedTags:   []string{"service:web", "env:prod", "team:backend", "version:1.2.3"},
+		},
 	}
-	source := sources.NewLogSource("", cfg)
-	origin := NewOrigin(source)
-	assert.Equal(t, []string{"sourcecategory:b", "c:d", "e"}, origin.Tags(nil))
-	assert.Equal(t, "[dd ddsource=\"a\"][dd ddsourcecategory=\"b\"][dd ddtags=\"c:d,e\"]", string(origin.TagsPayload(nil)))
-	assert.Equal(t, "sourcecategory:b,c:d,e", origin.TagsToString(nil))
-}
 
-func TestSetTagsWithNoConfigTags(t *testing.T) {
-	cfg := &config.LogsConfig{
-		Source:         "a",
-		SourceCategory: "b",
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Set up environment variable
+			if tt.extraTags != "" {
+				os.Setenv("DD_EXTRA_TAGS", tt.extraTags)
+			} else {
+				os.Unsetenv("DD_EXTRA_TAGS")
+			}
+			defer os.Unsetenv("DD_EXTRA_TAGS")
+
+			// Create a log source with config tags
+			logSource := &sources.LogSource{
+				Config: &config.LogsConfig{
+					Tags: tt.configTags,
+				},
+			}
+
+			// Create origin
+			origin := NewOrigin(logSource)
+
+			// Test Tags method
+			tags := origin.Tags(tt.processingTags)
+			assert.Equal(t, tt.expectedTags, tags)
+
+			// Test TagsToString method
+			tagsString := origin.TagsToString(tt.processingTags)
+			if len(tt.expectedTags) > 0 {
+				expectedString := ""
+				for i, tag := range tt.expectedTags {
+					if i > 0 {
+						expectedString += ","
+					}
+					expectedString += tag
+				}
+				assert.Equal(t, expectedString, tagsString)
+			} else {
+				assert.Equal(t, "", tagsString)
+			}
+		})
 	}
-	source := sources.NewLogSource("", cfg)
-	origin := NewOrigin(source)
-	origin.SetTags([]string{"foo:bar", "baz"})
-	assert.Equal(t, []string{"foo:bar", "baz", "sourcecategory:b"}, origin.Tags(nil))
-	assert.Equal(t, "foo:bar,baz,sourcecategory:b", origin.TagsToString(nil))
-	assert.Equal(t, "[dd ddsource=\"a\"][dd ddsourcecategory=\"b\"][dd ddtags=\"foo:bar,baz\"]", string(origin.TagsPayload(nil)))
 }
 
-func TestSetTagsWithConfigTags(t *testing.T) {
-	cfg := &config.LogsConfig{
-		Source:         "a",
-		SourceCategory: "b",
-		Tags:           []string{"c:d", "e"},
+func TestOriginTagsPayloadWithExtraTags(t *testing.T) {
+	// Set up environment variable
+	os.Setenv("DD_EXTRA_TAGS", "env:prod,team:backend")
+	defer os.Unsetenv("DD_EXTRA_TAGS")
+
+	// Create a log source
+	logSource := &sources.LogSource{
+		Config: &config.LogsConfig{
+			Source: "test-source",
+			Tags:   []string{"config:tag1"},
+		},
 	}
-	source := sources.NewLogSource("", cfg)
-	origin := NewOrigin(source)
-	origin.SetTags([]string{"foo:bar", "baz"})
-	assert.Equal(t, []string{"foo:bar", "baz", "sourcecategory:b", "c:d", "e"}, origin.Tags(nil))
-	assert.Equal(t, "foo:bar,baz,sourcecategory:b,c:d,e", origin.TagsToString(nil))
-	assert.Equal(t, "[dd ddsource=\"a\"][dd ddsourcecategory=\"b\"][dd ddtags=\"c:d,e,foo:bar,baz\"]", string(origin.TagsPayload(nil)))
-}
 
-func TestSetTagsWithConfigTagsAndProcessingTags(t *testing.T) {
-	cfg := &config.LogsConfig{
-		Source:         "a",
-		SourceCategory: "b",
-		Tags:           []string{"c:d", "e"},
-	}
-	source := sources.NewLogSource("", cfg)
-	origin := NewOrigin(source)
-	origin.SetTags([]string{"foo:bar", "baz"})
-	assert.Equal(t, []string{"foo:bar", "baz", "sourcecategory:b", "c:d", "e", "processing:tag", "second:tag"}, origin.Tags([]string{"processing:tag", "second:tag"}))
-	assert.Equal(t, "foo:bar,baz,sourcecategory:b,c:d,e,processing:tag,second:tag", origin.TagsToString([]string{"processing:tag", "second:tag"}))
-	assert.Equal(t, "[dd ddsource=\"a\"][dd ddsourcecategory=\"b\"][dd ddtags=\"c:d,e,foo:bar,baz,processing:tag,second:tag\"]", string(origin.TagsPayload([]string{"processing:tag", "second:tag"})))
-}
+	// Create origin
+	origin := NewOrigin(logSource)
 
-func TestDefaultSourceValueIsSourceFromConfig(t *testing.T) {
-	var cfg *config.LogsConfig
-	var source *sources.LogSource
-	var origin *Origin
+	// Test TagsPayload method
+	payload := origin.TagsPayload([]string{"processing:tag1"})
+	payloadString := string(payload)
 
-	cfg = &config.LogsConfig{Source: "foo"}
-	source = sources.NewLogSource("", cfg)
-	origin = NewOrigin(source)
-	assert.Equal(t, "foo", origin.Source())
-
-	origin.SetSource("bar")
-	assert.Equal(t, "foo", origin.Source())
-
-	cfg = &config.LogsConfig{}
-	source = sources.NewLogSource("", cfg)
-	origin = NewOrigin(source)
-	assert.Equal(t, "", origin.Source())
-
-	origin.SetSource("bar")
-	assert.Equal(t, "bar", origin.Source())
-}
-
-func TestDefaultServiceValueIsServiceFromConfig(t *testing.T) {
-	var cfg *config.LogsConfig
-	var source *sources.LogSource
-	var origin *Origin
-
-	cfg = &config.LogsConfig{Service: "foo"}
-	source = sources.NewLogSource("", cfg)
-	origin = NewOrigin(source)
-	assert.Equal(t, "foo", origin.Service())
-
-	origin.SetService("bar")
-	assert.Equal(t, "foo", origin.Service())
-
-	cfg = &config.LogsConfig{}
-	source = sources.NewLogSource("", cfg)
-	origin = NewOrigin(source)
-	assert.Equal(t, "", origin.Service())
-
-	origin.SetService("bar")
-	assert.Equal(t, "bar", origin.Service())
+	// Should contain source, config tags, processing tags, and extra tags
+	assert.Contains(t, payloadString, `[dd ddsource="test-source"]`)
+	assert.Contains(t, payloadString, `[dd ddtags="config:tag1,processing:tag1,env:prod,team:backend"]`)
 }

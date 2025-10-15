@@ -10,6 +10,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/logs/types"
+	"github.com/DataDog/datadog-agent/pkg/logs/util"
 )
 
 // Origin represents the Origin of a message
@@ -59,6 +60,10 @@ func (o *Origin) TagsPayload(processingTags []string) []byte {
 	tags = append(tags, o.tags...)
 	tags = append(tags, processingTags...)
 
+	// Add extra tags from DD_EXTRA_TAGS environment variable
+	extraTags := util.ParseExtraTags()
+	tags = append(tags, extraTags...)
+
 	if len(tags) > 0 {
 		tagsPayload = append(tagsPayload, []byte("[dd ddtags=\""+strings.Join(tags, ",")+"\"]")...)
 	}
@@ -89,6 +94,10 @@ func (o *Origin) tagsToStringArray(processingTags []string) []string {
 
 	tags = append(tags, o.LogSource.Config.Tags...)
 	tags = append(tags, processingTags...)
+
+	// Add extra tags from DD_EXTRA_TAGS environment variable
+	extraTags := util.ParseExtraTags()
+	tags = append(tags, extraTags...)
 
 	return tags
 }
